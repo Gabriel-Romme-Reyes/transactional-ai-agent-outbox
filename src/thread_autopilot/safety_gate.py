@@ -15,7 +15,7 @@ FORBIDDEN_PROMISE_RE = re.compile(
 @dataclass(frozen=True)
 class GatePolicy:
     allowed_prices_usd: frozenset[float] = field(default_factory=frozenset)
-    min_retrieval_score: float = 0.65
+    min_confidence: float = 0.65
     max_similarity_ratio: float = 0.85
     max_length_chars: int = 600
 
@@ -30,15 +30,10 @@ def evaluate_draft(
     draft_text: str,
     *,
     prior_bot_messages: list[str],
-    retrieval_score: float,
+    confidence_score: float,
     policy: GatePolicy,
 ) -> GateVerdict:
-    """Deterministic fail-closed safety & abstention gate for LLM drafts.
-
-    Every check is pure Python ($0, <1ms). If any invariant fails, the runtime visibly
-    abstains rather than dispatching a hallucinated price, unapproved promise, template
-    leak, or near-duplicate loop.
-    """
+    """Deterministic fail-closed safety & abstention gate for Writer candidates."""
     reasons: list[str] = []
     cleaned = draft_text.strip()
 
@@ -46,8 +41,8 @@ def evaluate_draft(
         reasons.append("empty_draft")
     if len(cleaned) > policy.max_length_chars:
         reasons.append("exceeds_max_length")
-    if retrieval_score < policy.min_retrieval_score:
-        reasons.append(f"weak_evidence:{retrieval_score:.2f}<{policy.min_retrieval_score:.2f}")
+    if confidence_score < policy.min_confidence:
+        reasons.append(f"weak_evidence:{confidence_score:.2f}<{policy.min_confidence:.2f}")
     if PLACEHOLDER_RE.search(cleaned):
         reasons.append("unfilled_template_placeholder")
     if FORBIDDEN_PROMISE_RE.search(cleaned):

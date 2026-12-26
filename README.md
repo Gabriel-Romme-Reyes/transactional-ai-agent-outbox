@@ -1,22 +1,25 @@
-# transactional-ai-agent-outbox
+# thread-autopilot
 
-Production reference architecture for **safe, auditable 1-to-1 autonomous AI messaging** (inbound lead qualification, support triage, and follow-up automation) built with **Python, FastAPI, and PostgreSQL**.
+Reference architecture for **autonomous 1-to-1 messaging** built around a **Decoupled Policy Brain + Isolated Voice Writer**, fail-closed human-takeover locks, a PostgreSQL `SKIP LOCKED` transactional outbox, and deterministic A/B holdout attribution.
 
 > **Portfolio & Production Case Studies:** [gabriel-romme-reyes.github.io](https://gabriel-romme-reyes.github.io/)
 
 ---
 
-## Why Naive AI Messaging Bots Break in Production
+## Why Split the Brain From the Writer?
 
-Most LLM webhook wrappers fail the first week they hit real customer traffic for five predictable reasons:
+Cramming strategy, pricing rules, escalation, and conversational voice into **one giant prompt** fails in production: the model breaks voice when following rules, invents prices when being persuasive, and drifts across prompt tweaks.
 
-1. **Double-texting over live human reps:** A queued follow-up fires 4 minutes after a human closer takes over the thread.
-2. **Duplicate sends on webhook retries:** Unbounded queue consumers or missing idempotency keys spam customers twice.
-3. **Hallucinated pricing & unauthorized promises:** Unchecked prompts invent discounts or leak raw template placeholders (`[name]`, `{{price}}`).
-4. **Fake ROI attribution:** Teams count every organic purchase as "AI-generated" without a real control holdout or tight post-send attribution window.
-5. **No kill switch:** One bad prompt rollout burns through an entire tenant before anyone can halt sends.
+`thread-autopilot` splits inference into **two isolated roles** guarded by deterministic Python + PostgreSQL:
 
-This repository isolates the **deterministic backend control plane** that solves all five problems cleanly.
+1. **Policy Brain (`src/thread_autopilot/brain.py`) — Decides *WHAT* to do (never writes prose):**
+   A small JSON-schema constrained Instruct LLM outputs a strict `BrainDecision` (`reply`, `pitch_offer`, `escalate_human`, or `abstain`), a concise `objective`, an `allowed_offer_id`, and a `confidence` score. Deterministic code validates every field against the offer catalog *before* generating a single word.
+2. **Voice Writer (`src/thread_autopilot/writer.py`) — Decides *HOW* to say it (never decides policy):**
+   An isolated fine-tuned local model (e.g., LoRA served via `llama-server`) receives only the thread transcript plus the Brain's validated objective and offer metadata, producing `1–N` natural prose candidates.
+3. **Fail-Closed Safety Gate & Reranker (`safety_gate.py` + `writer.py`):**
+   Every candidate is checked deterministically (`$0`, `<1ms`) against verified catalog prices, forbidden promises, unfilled placeholders, and near-duplicate loops. Survivors are ranked on concision and novelty; if `0/N` pass, the runtime **visibly abstains**.
+4. **Human-Takeover Custody Lock & `SKIP LOCKED` Outbox (`ownership.py` + `engine.py`):**
+   If a live human rep enters a thread (or the Brain outputs `escalate_human`), custody locks fail-closed and cancels every armed follow-up timer and pending outbox row atomically. Approved sends drain concurrently via PostgreSQL `SELECT ... FOR UPDATE SKIP LOCKED` with unique idempotency keys and are measured against deterministic SHA-256 control holdouts inside a tight `<=30m` attribution window.
 
 ---
 
@@ -24,28 +27,32 @@ This repository isolates the **deterministic backend control plane** that solves
 
 ```mermaid
 flowchart LR
-    IN["Inbound Webhook / PubSub"] --> LOCK{"Fail-Closed Check\n(Kill Switch · Holdout · Rep Lock)"}
-    LOCK -->|"Control Cohort"| CTRL["Suppress & Log\n(Causal Baseline)"]
-    LOCK -->|"Rep Active"| YIELD["Yield Immediately\n(Zero Collisions)"]
-    LOCK -->|"Eligible"| LLM["Bounded Draft Generator\n(Local LLM / Retrieval)"]
-    LLM --> GATE{"Deterministic Safety Gate\n($0, <1ms)"}
-    GATE -->|"Fail / Weak Evidence"| ABSTAIN["Visibly Abstain"]
-    GATE -->|"Pass"| OB[("PostgreSQL Outbox\n(Unique Idempotency Key\n+ Durable Timer Wheel)")]
-    OB -->|"SELECT ... FOR UPDATE\nSKIP LOCKED"| WORKER["Outbox Worker\n(Re-checks Rep Lock)"]
-    WORKER --> SEND["External Transport\n(Durable Receipt ID)"]
+    IN["Inbound Webhook / PubSub"] --> ARB{"Fail-Closed Guard\n(Kill Switch · Holdout · Rep Lock)"}
+    ARB -->|"Control Cohort"| CTRL["Suppress & Log\n(Causal Baseline)"]
+    ARB -->|"Rep Active"| YIELD["Yield Immediately"]
+    ARB -->|"Eligible"| BRAIN["1. Policy Brain (Small LLM)\nStrict JSON: action + offer_id"]
+    BRAIN -->|"escalate_human"| ESC["Lock Thread to\nHuman Queue"]
+    BRAIN -->|"Validated JSON"| WRITER["2. Isolated Voice Writer\n(Local LoRA · 1-N Drafts)"]
+    WRITER --> GATE{"3. Safety Gate + Reranker\n(Price · Promise · Loop Checks)"}
+    GATE -->|"0 / N Safe"| ABSTAIN["Visibly Abstain"]
+    GATE -->|"Best Safe Draft"| OB[("4. PostgreSQL Outbox\n(SKIP LOCKED + Timer Wheel)")]
+    OB -->|"Re-check Rep Lock"| SEND["External Transport\n(Durable Receipt ID)"]
     SEND --> LEDGER[("Attribution Ledger\n(<=30m Window · Treatment vs Control)")]
 ```
 
-### Key Patterns Implemented
+---
 
-| Module | Production Invariant |
+## Module Map
+
+| File | Responsibility |
 |---|---|
-| `src/outbox_agent/models.py` | Lean 5-table SQLAlchemy 2.0 schema (`threads`, `messages`, `follow_up_timers`, `outbox_events`, `attribution_events`) with unique `idempotency_key` enforcement. |
-| `src/outbox_agent/ownership.py` | **Fail-closed human-takeover lock:** `acquire_human_takeover()` atomically locks the thread to the human rep and cancels every armed follow-up timer and pending outbox row. |
-| `src/outbox_agent/holdout.py` | **Deterministic SHA-256 cohort assignment:** Zero cohort drift across restarts/retries so treatment vs. control revenue lift is auditable. |
-| `src/outbox_agent/safety_gate.py` | **Deterministic abstention gate:** Blocks hallucinated prices outside an explicit catalog allowlist, forbidden promises, unfilled placeholders, weak retrieval evidence, and near-duplicate reply loops. |
-| `src/outbox_agent/engine.py` | **Transactional outbox worker:** Uses PostgreSQL `SELECT ... FOR UPDATE SKIP LOCKED` for horizontal concurrency, re-verifies human locks right before external dispatch, and enforces a bounded attribution window (`<=30m`). |
-| `src/outbox_agent/api.py` | FastAPI control plane exposing inbound intake, human takeover, outbox dispatch, per-tenant kill switch, and canonical treatment/control attribution metrics. |
+| `src/thread_autopilot/brain.py` | Strict `BrainDecision` JSON schema (`reply`, `pitch_offer`, `escalate_human`, `abstain`) + deterministic catalog & confidence validation. |
+| `src/thread_autopilot/writer.py` | Isolated `VoiceWriter` interface + fail-closed safety filtering & lightweight candidate reranking (`select_best_safe_candidate`). |
+| `src/thread_autopilot/safety_gate.py` | Deterministic `$0` guards blocking hallucinated prices, unauthorized promises, template leaks (`[name]`, `{{price}}`), and near-duplicate loops. |
+| `src/thread_autopilot/ownership.py` | Atomic human-takeover lock (`acquire_human_takeover`) cancelling armed timers and pending outbox rows so AI never double-texts a human closer. |
+| `src/thread_autopilot/holdout.py` | Deterministic SHA-256 customer cohort assignment (`treatment` vs. `control`) with zero drift across restarts. |
+| `src/thread_autopilot/engine.py` | End-to-end runtime (`ThreadAutopilot`), PostgreSQL `SKIP LOCKED` outbox worker, idempotent delivery receipts, and bounded `<=30m` attribution. |
+| `src/thread_autopilot/api.py` | FastAPI control plane exposing inbound intake, human takeover, outbox dispatch, per-tenant kill switch, and treatment/control attribution metrics. |
 
 ---
 
@@ -55,10 +62,11 @@ flowchart LR
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
+ruff check src tests
 pytest -v
 ```
 
-### PostgreSQL Local Stack (Optional)
+### Optional Local PostgreSQL
 
 ```bash
 docker compose up -d postgres
@@ -66,14 +74,6 @@ docker compose up -d postgres
 
 ---
 
-## Design Philosophy
-
-- **Deterministic code owns state, concurrency, and safety invariants** (`SKIP LOCKED`, unique keys, rep custody locks, price allowlists).
-- **Models own bounded language generation only** — and visibly abstain whenever evidence or policy checks fail.
-- **Revenue claims require counterfactual proof** — deterministic hash holdouts reconciled against a canonical ledger inside a tight post-send window.
-
----
-
 ## License
 
-MIT — built clean-room as a standalone reference architecture.
+MIT — clean-room standalone reference architecture.

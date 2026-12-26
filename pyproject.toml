@@ -3,9 +3,9 @@ requires = ["setuptools>=68.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "transactional-ai-agent-outbox"
-version = "0.1.0"
-description = "Reference architecture for production 1-to-1 AI messaging: PostgreSQL SKIP LOCKED transactional outbox, fail-closed human-takeover locks, deterministic A/B holdouts, and LLM abstention gates."
+name = "thread-autopilot"
+version = "0.2.0"
+description = "Decoupled Policy Brain + Local Writer runtime for autonomous 1-to-1 messaging, with fail-closed human-takeover locks, PostgreSQL SKIP LOCKED outbox, and causal A/B holdouts."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"

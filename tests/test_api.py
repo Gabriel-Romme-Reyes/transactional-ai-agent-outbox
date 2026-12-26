@@ -3,16 +3,27 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from outbox_agent.api import create_app
-from outbox_agent.engine import EngineConfig
-from outbox_agent.holdout import assign_cohort
-from outbox_agent.models import Base, Cohort
-from outbox_agent.safety_gate import GatePolicy
+from thread_autopilot.api import create_app
+from thread_autopilot.brain import BrainAction, BrainDecision, BrainInput, OfferCatalogItem
+from thread_autopilot.engine import AutopilotConfig
+from thread_autopilot.holdout import assign_cohort
+from thread_autopilot.models import Base, Cohort
+from thread_autopilot.writer import WriterContext
 
 
-class FakeGen:
-    def generate(self, *, thread_id: str, inbound_text: str) -> tuple[str, float]:
-        return "Starter is $49/mo. Happy to share a booking link.", 0.92
+class FakeBrain:
+    def decide(self, ctx: BrainInput) -> BrainDecision:
+        return BrainDecision(
+            action=BrainAction.PITCH_OFFER,
+            objective="Answer pricing question with Starter plan",
+            allowed_offer_id="starter-49",
+            confidence=0.92,
+        )
+
+
+class FakeWriter:
+    def generate_candidates(self, ctx: WriterContext, *, num_candidates: int = 3) -> list[str]:
+        return ["Starter is $49/mo. Happy to share a booking link."]
 
 
 class FakeTransport:
@@ -31,9 +42,12 @@ def test_fastapi_control_plane_end_to_end():
     SessionLocal = sessionmaker(bind=eng, expire_on_commit=False)
     app = create_app(
         session_factory=SessionLocal,
-        generator=FakeGen(),
+        brain=FakeBrain(),
+        writer=FakeWriter(),
         transport=FakeTransport(),
-        config=EngineConfig(gate_policy=GatePolicy(allowed_prices_usd=frozenset({49.0}))),
+        config=AutopilotConfig(
+            catalog=(OfferCatalogItem("starter-49", "Starter", 49.0, "Starter plan at $49/mo"),)
+        ),
     )
     client = TestClient(app)
 
@@ -42,7 +56,7 @@ def test_fastapi_control_plane_end_to_end():
     treatment_cid = next(
         f"u-{i}"
         for i in range(1, 200)
-        if assign_cohort(f"u-{i}", experiment_salt="revival-v1", holdout_ratio=0.2)
+        if assign_cohort(f"u-{i}", experiment_salt="autopilot-v1", holdout_ratio=0.2)
         == Cohort.TREATMENT
     )
 
@@ -58,6 +72,7 @@ def test_fastapi_control_plane_end_to_end():
     )
     assert r_in.status_code == 200
     assert r_in.json()["decision"] == "enqueued"
+    assert r_in.json()["brain_action"] == "pitch_offer"
 
     r_disp = client.post("/outbox/dispatch")
     assert r_disp.status_code == 200

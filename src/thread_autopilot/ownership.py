@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from outbox_agent.models import (
+from thread_autopilot.models import (
     FollowUpTimer,
     Message,
     OutboxEvent,
@@ -45,11 +45,7 @@ def acquire_human_takeover(
     cooldown_minutes: int = 120,
     now: datetime | None = None,
 ) -> dict[str, int]:
-    """Atomically transfer custody to a human rep and cancel all armed bot work.
-
-    Prevents the classic autonomous-agent failure mode where a queued bot nudge fires
-    minutes after a human closer enters the conversation.
-    """
+    """Atomically transfer custody to a human rep and cancel all armed bot work."""
     current = _as_utc(now) or utcnow()
     thread = session.get(Thread, thread_id)
     if thread is None:
@@ -59,7 +55,9 @@ def acquire_human_takeover(
     thread.human_locked_until = current + timedelta(minutes=cooldown_minutes)
 
     if rep_message:
-        session.add(Message(thread_id=thread_id, sender_role="human", body=rep_message, created_at=current))
+        session.add(
+            Message(thread_id=thread_id, sender_role="human", body=rep_message, created_at=current)
+        )
 
     timers = session.scalars(
         select(FollowUpTimer).where(

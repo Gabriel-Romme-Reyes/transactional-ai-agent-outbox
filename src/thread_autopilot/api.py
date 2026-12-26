@@ -4,8 +4,10 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, sessionmaker
 
-from outbox_agent.engine import DraftGenerator, EngineConfig, MessageTransport, OutboxAgentEngine
-from outbox_agent.ownership import acquire_human_takeover
+from thread_autopilot.brain import PolicyBrain
+from thread_autopilot.engine import AutopilotConfig, MessageTransport, ThreadAutopilot
+from thread_autopilot.ownership import acquire_human_takeover
+from thread_autopilot.writer import VoiceWriter
 
 
 class InboundRequest(BaseModel):
@@ -35,12 +37,13 @@ class KillSwitchRequest(BaseModel):
 def create_app(
     *,
     session_factory: sessionmaker[Session],
-    generator: DraftGenerator,
+    brain: PolicyBrain,
+    writer: VoiceWriter,
     transport: MessageTransport,
-    config: EngineConfig | None = None,
+    config: AutopilotConfig | None = None,
 ) -> FastAPI:
-    app = FastAPI(title="Transactional AI Agent Outbox", version="0.1.0")
-    engine = OutboxAgentEngine(config=config)
+    app = FastAPI(title="thread-autopilot", version="0.2.0")
+    runtime = ThreadAutopilot(config=config)
 
     @app.get("/health")
     def health() -> dict[str, str]:
@@ -48,20 +51,21 @@ def create_app(
 
     @app.post("/tenants/{tenant_id}/kill-switch")
     def set_kill_switch(tenant_id: str, req: KillSwitchRequest) -> dict[str, object]:
-        engine.set_tenant_kill_switch(tenant_id, req.paused)
+        runtime.set_tenant_kill_switch(tenant_id, req.paused)
         return {"tenant_id": tenant_id, "paused": req.paused}
 
     @app.post("/events/inbound")
     def inbound(req: InboundRequest) -> dict[str, object]:
         with session_factory.begin() as session:
-            return engine.handle_inbound_message(
+            return runtime.handle_inbound_message(
                 session,
                 thread_id=req.thread_id,
                 tenant_id=req.tenant_id,
                 customer_id=req.customer_id,
                 message_id=req.message_id,
                 body=req.body,
-                generator=generator,
+                brain=brain,
+                writer=writer,
             )
 
     @app.post("/events/human-takeover")
@@ -81,7 +85,7 @@ def create_app(
     @app.post("/outbox/dispatch")
     def dispatch(batch_size: int = 20) -> dict[str, object]:
         with session_factory.begin() as session:
-            dispatched = engine.dispatch_pending_outbox(
+            dispatched = runtime.dispatch_pending_outbox(
                 session, transport=transport, batch_size=batch_size
             )
             return {"count": len(dispatched), "results": dispatched}
@@ -90,7 +94,7 @@ def create_app(
     def conversion(req: ConversionRequest) -> dict[str, object]:
         with session_factory.begin() as session:
             try:
-                ev = engine.record_conversion(
+                ev = runtime.record_conversion(
                     session, thread_id=req.thread_id, amount_usd=req.amount_usd
                 )
             except KeyError as exc:
@@ -105,6 +109,6 @@ def create_app(
     @app.get("/metrics/attribution")
     def metrics() -> dict[str, dict[str, float | int]]:
         with session_factory() as session:
-            return engine.attribution_summary(session)
+            return runtime.attribution_summary(session)
 
     return app

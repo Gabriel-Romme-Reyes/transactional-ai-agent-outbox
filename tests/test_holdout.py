@@ -1,5 +1,5 @@
-from outbox_agent.holdout import assign_cohort
-from outbox_agent.models import Cohort
+from thread_autopilot.holdout import assign_cohort
+from thread_autopilot.models import Cohort
 
 
 def test_holdout_assignment_is_deterministic():

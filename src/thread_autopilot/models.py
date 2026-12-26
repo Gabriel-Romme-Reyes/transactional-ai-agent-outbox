@@ -45,7 +45,7 @@ class TimerStatus(StrEnum):
 
 
 class Thread(Base):
-    """Canonical state for a single customer conversation thread."""
+    """Canonical state for a single 1-to-1 conversation thread."""
 
     __tablename__ = "threads"
 
@@ -61,7 +61,7 @@ class Thread(Base):
 
 
 class Message(Base):
-    """Append-only conversation transcript used for duplicate/loop detection."""
+    """Append-only conversation transcript feeding Brain context and loop guards."""
 
     __tablename__ = "messages"
 
@@ -97,6 +97,8 @@ class OutboxEvent(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     thread_id: Mapped[str] = mapped_column(ForeignKey("threads.id"), index=True)
     idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    brain_action: Mapped[str] = mapped_column(String(32), nullable=False)
+    brain_objective: Mapped[str] = mapped_column(String(256), nullable=False)
     payload_text: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(String(16), default=OutboxStatus.PENDING, nullable=False)
     attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
