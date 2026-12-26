@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "transactional-ai-agent-outbox"
+version = "0.1.0"
+description = "Reference architecture for production 1-to-1 AI messaging: PostgreSQL SKIP LOCKED transactional outbox, fail-closed human-takeover locks, deterministic A/B holdouts, and LLM abstention gates."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+authors = [{name = "Gabriel Romme Reyes", email = "reyes.gabrielromme@gmail.com"}]
+dependencies = [
+  "fastapi>=0.115.0",
+  "pydantic>=2.8.0",
+  "sqlalchemy>=2.0.30",
+  "uvicorn>=0.30.0",
+]
+
+[project.optional-dependencies]
+postgres = ["psycopg[binary]>=3.2.0"]
+dev = [
+  "httpx>=0.27.0",
+  "pytest>=8.3.0",
+  "ruff>=0.6.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
