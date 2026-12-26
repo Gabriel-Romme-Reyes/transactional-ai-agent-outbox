@@ -4,10 +4,10 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, sessionmaker
 
-from thread_autopilot.brain import PolicyBrain
-from thread_autopilot.engine import AutopilotConfig, MessageTransport, ThreadAutopilot
-from thread_autopilot.ownership import acquire_human_takeover
-from thread_autopilot.writer import VoiceWriter
+from chat_automation.brain import PolicyBrain
+from chat_automation.engine import AutomationConfig, ChatAutomationEngine, MessageTransport
+from chat_automation.ownership import acquire_human_takeover
+from chat_automation.writer import VoiceWriter
 
 
 class InboundRequest(BaseModel):
@@ -40,10 +40,10 @@ def create_app(
     brain: PolicyBrain,
     writer: VoiceWriter,
     transport: MessageTransport,
-    config: AutopilotConfig | None = None,
+    config: AutomationConfig | None = None,
 ) -> FastAPI:
-    app = FastAPI(title="thread-autopilot", version="0.2.0")
-    runtime = ThreadAutopilot(config=config)
+    app = FastAPI(title="chat-automation", version="0.2.0")
+    runtime = ChatAutomationEngine(config=config)
 
     @app.get("/health")
     def health() -> dict[str, str]:

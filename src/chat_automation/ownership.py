@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from thread_autopilot.models import (
+from chat_automation.models import (
     FollowUpTimer,
     Message,
     OutboxEvent,

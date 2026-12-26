@@ -1,4 +1,4 @@
-from thread_autopilot.safety_gate import GatePolicy, evaluate_draft
+from chat_automation.safety_gate import GatePolicy, evaluate_draft
 
 
 def test_gate_passes_clean_grounded_reply():

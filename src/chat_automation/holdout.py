@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import hashlib
 
-from thread_autopilot.models import Cohort
+from chat_automation.models import Cohort
 
 
 def assign_cohort(
     customer_id: str,
     *,
-    experiment_salt: str = "autopilot-v1",
+    experiment_salt: str = "chat-auto-v1",
     holdout_ratio: float = 0.20,
 ) -> Cohort:
     """Deterministically assign a customer to TREATMENT or CONTROL via SHA-256 hash.

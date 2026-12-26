@@ -1,6 +1,6 @@
-# thread-autopilot
+# chat-automation
 
-Reference architecture for **autonomous 1-to-1 messaging** built around a **Decoupled Policy Brain + Isolated Voice Writer**, fail-closed human-takeover locks, a PostgreSQL `SKIP LOCKED` transactional outbox, and deterministic A/B holdout attribution.
+Clean-room Python / FastAPI / PostgreSQL reference implementation of an automated 1-to-1 messaging engine built around a **split Policy Brain + Voice Writer**, fail-closed human-takeover locks, a `SKIP LOCKED` transactional outbox, and deterministic SHA-256 A/B holdouts.
 
 > **Portfolio & Production Case Studies:** [gabriel-romme-reyes.github.io](https://gabriel-romme-reyes.github.io/)
 
@@ -10,11 +10,11 @@ Reference architecture for **autonomous 1-to-1 messaging** built around a **Deco
 
 Cramming strategy, pricing rules, escalation, and conversational voice into **one giant prompt** fails in production: the model breaks voice when following rules, invents prices when being persuasive, and drifts across prompt tweaks.
 
-`thread-autopilot` splits inference into **two isolated roles** guarded by deterministic Python + PostgreSQL:
+`chat-automation` splits inference into **two isolated roles** guarded by deterministic Python + PostgreSQL:
 
-1. **Policy Brain (`src/thread_autopilot/brain.py`) — Decides *WHAT* to do (never writes prose):**
+1. **Policy Brain (`src/chat_automation/brain.py`) — Decides *WHAT* to do (never writes prose):**
    A small JSON-schema constrained Instruct LLM outputs a strict `BrainDecision` (`reply`, `pitch_offer`, `escalate_human`, or `abstain`), a concise `objective`, an `allowed_offer_id`, and a `confidence` score. Deterministic code validates every field against the offer catalog *before* generating a single word.
-2. **Voice Writer (`src/thread_autopilot/writer.py`) — Decides *HOW* to say it (never decides policy):**
+2. **Voice Writer (`src/chat_automation/writer.py`) — Decides *HOW* to say it (never decides policy):**
    An isolated fine-tuned local model (e.g., LoRA served via `llama-server`) receives only the thread transcript plus the Brain's validated objective and offer metadata, producing `1–N` natural prose candidates.
 3. **Fail-Closed Safety Gate & Reranker (`safety_gate.py` + `writer.py`):**
    Every candidate is checked deterministically (`$0`, `<1ms`) against verified catalog prices, forbidden promises, unfilled placeholders, and near-duplicate loops. Survivors are ranked on concision and novelty; if `0/N` pass, the runtime **visibly abstains**.
@@ -46,13 +46,13 @@ flowchart LR
 
 | File | Responsibility |
 |---|---|
-| `src/thread_autopilot/brain.py` | Strict `BrainDecision` JSON schema (`reply`, `pitch_offer`, `escalate_human`, `abstain`) + deterministic catalog & confidence validation. |
-| `src/thread_autopilot/writer.py` | Isolated `VoiceWriter` interface + fail-closed safety filtering & lightweight candidate reranking (`select_best_safe_candidate`). |
-| `src/thread_autopilot/safety_gate.py` | Deterministic `$0` guards blocking hallucinated prices, unauthorized promises, template leaks (`[name]`, `{{price}}`), and near-duplicate loops. |
-| `src/thread_autopilot/ownership.py` | Atomic human-takeover lock (`acquire_human_takeover`) cancelling armed timers and pending outbox rows so AI never double-texts a human closer. |
-| `src/thread_autopilot/holdout.py` | Deterministic SHA-256 customer cohort assignment (`treatment` vs. `control`) with zero drift across restarts. |
-| `src/thread_autopilot/engine.py` | End-to-end runtime (`ThreadAutopilot`), PostgreSQL `SKIP LOCKED` outbox worker, idempotent delivery receipts, and bounded `<=30m` attribution. |
-| `src/thread_autopilot/api.py` | FastAPI control plane exposing inbound intake, human takeover, outbox dispatch, per-tenant kill switch, and treatment/control attribution metrics. |
+| `src/chat_automation/brain.py` | Strict `BrainDecision` JSON schema (`reply`, `pitch_offer`, `escalate_human`, `abstain`) + deterministic catalog & confidence validation. |
+| `src/chat_automation/writer.py` | Isolated `VoiceWriter` interface + fail-closed safety filtering & lightweight candidate reranking (`select_best_safe_candidate`). |
+| `src/chat_automation/safety_gate.py` | Deterministic `$0` guards blocking hallucinated prices, unauthorized promises, template leaks (`[name]`, `{{price}}`), and near-duplicate loops. |
+| `src/chat_automation/ownership.py` | Atomic human-takeover lock (`acquire_human_takeover`) cancelling armed timers and pending outbox rows so AI never double-texts a human closer. |
+| `src/chat_automation/holdout.py` | Deterministic SHA-256 customer cohort assignment (`treatment` vs. `control`) with zero drift across restarts. |
+| `src/chat_automation/engine.py` | End-to-end runtime (`ChatAutomationEngine`), PostgreSQL `SKIP LOCKED` outbox worker, idempotent delivery receipts, and bounded `<=30m` attribution. |
+| `src/chat_automation/api.py` | FastAPI control plane exposing inbound intake, human takeover, outbox dispatch, per-tenant kill switch, and treatment/control attribution metrics. |
 
 ---
 

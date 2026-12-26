@@ -4,8 +4,8 @@ from dataclasses import dataclass
 from difflib import SequenceMatcher
 from typing import Protocol
 
-from thread_autopilot.brain import BrainDecision, OfferCatalogItem
-from thread_autopilot.safety_gate import GatePolicy, GateVerdict, evaluate_draft
+from chat_automation.brain import BrainDecision, OfferCatalogItem
+from chat_automation.safety_gate import GatePolicy, GateVerdict, evaluate_draft
 
 
 @dataclass(frozen=True)

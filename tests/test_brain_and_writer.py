@@ -1,17 +1,17 @@
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from thread_autopilot.brain import (
+from chat_automation.brain import (
     BrainAction,
     BrainDecision,
     BrainInput,
     OfferCatalogItem,
     validate_brain_decision,
 )
-from thread_autopilot.engine import AutopilotConfig, ThreadAutopilot
-from thread_autopilot.holdout import assign_cohort
-from thread_autopilot.models import Base, Cohort, Thread
-from thread_autopilot.writer import WriterContext
+from chat_automation.engine import AutomationConfig, ChatAutomationEngine
+from chat_automation.holdout import assign_cohort
+from chat_automation.models import Base, Cohort, Thread
+from chat_automation.writer import WriterContext
 
 
 class CountingWriter:
@@ -42,7 +42,7 @@ def _treatment_customer() -> str:
     return next(
         f"cust-{i}"
         for i in range(1, 300)
-        if assign_cohort(f"cust-{i}", experiment_salt="autopilot-v1", holdout_ratio=0.2)
+        if assign_cohort(f"cust-{i}", experiment_salt="chat-auto-v1", holdout_ratio=0.2)
         == Cohort.TREATMENT
     )
 
@@ -50,7 +50,7 @@ def _treatment_customer() -> str:
 def test_brain_hallucinated_offer_fails_closed_before_writer_runs():
     SessionLocal = _make_session_factory()
     catalog = (OfferCatalogItem("starter-49", "Starter", 49.0, "Starter plan at $49/mo"),)
-    runtime = ThreadAutopilot(AutopilotConfig(catalog=catalog))
+    runtime = ChatAutomationEngine(AutomationConfig(catalog=catalog))
     brain = FixedBrain(
         BrainDecision(
             action=BrainAction.PITCH_OFFER,
@@ -79,7 +79,7 @@ def test_brain_hallucinated_offer_fails_closed_before_writer_runs():
 
 def test_brain_escalate_human_locks_thread_and_skips_writer():
     SessionLocal = _make_session_factory()
-    runtime = ThreadAutopilot()
+    runtime = ChatAutomationEngine()
     brain = FixedBrain(
         BrainDecision(
             action=BrainAction.ESCALATE_HUMAN,
@@ -111,7 +111,7 @@ def test_brain_escalate_human_locks_thread_and_skips_writer():
 def test_writer_reranker_filters_unsafe_candidates_and_picks_safe_winner():
     SessionLocal = _make_session_factory()
     catalog = (OfferCatalogItem("starter-49", "Starter", 49.0, "Starter plan at $49/mo"),)
-    runtime = ThreadAutopilot(AutopilotConfig(catalog=catalog))
+    runtime = ChatAutomationEngine(AutomationConfig(catalog=catalog))
     brain = FixedBrain(
         BrainDecision(
             action=BrainAction.PITCH_OFFER,

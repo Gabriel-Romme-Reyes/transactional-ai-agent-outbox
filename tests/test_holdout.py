@@ -1,5 +1,5 @@
-from thread_autopilot.holdout import assign_cohort
-from thread_autopilot.models import Cohort
+from chat_automation.holdout import assign_cohort
+from chat_automation.models import Cohort
 
 
 def test_holdout_assignment_is_deterministic():

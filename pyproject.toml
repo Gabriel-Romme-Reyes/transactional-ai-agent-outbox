@@ -3,7 +3,7 @@ requires = ["setuptools>=68.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "thread-autopilot"
+name = "chat-automation"
 version = "0.2.0"
 description = "Decoupled Policy Brain + Local Writer runtime for autonomous 1-to-1 messaging, with fail-closed human-takeover locks, PostgreSQL SKIP LOCKED outbox, and causal A/B holdouts."
 readme = "README.md"

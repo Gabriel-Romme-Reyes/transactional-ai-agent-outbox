@@ -3,10 +3,10 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
-from thread_autopilot.brain import BrainAction, BrainDecision, BrainInput, OfferCatalogItem
-from thread_autopilot.engine import AutopilotConfig, ThreadAutopilot
-from thread_autopilot.holdout import assign_cohort
-from thread_autopilot.models import (
+from chat_automation.brain import BrainAction, BrainDecision, BrainInput, OfferCatalogItem
+from chat_automation.engine import AutomationConfig, ChatAutomationEngine
+from chat_automation.holdout import assign_cohort
+from chat_automation.models import (
     Base,
     Cohort,
     FollowUpTimer,
@@ -14,8 +14,8 @@ from thread_autopilot.models import (
     OutboxStatus,
     TimerStatus,
 )
-from thread_autopilot.ownership import acquire_human_takeover
-from thread_autopilot.writer import WriterContext
+from chat_automation.ownership import acquire_human_takeover
+from chat_automation.writer import WriterContext
 
 
 class StubBrain:
@@ -54,7 +54,7 @@ def _make_session_factory():
     return sessionmaker(bind=eng, expire_on_commit=False)
 
 
-def _find_customer_in(target: Cohort, salt: str = "autopilot-v1") -> str:
+def _find_customer_in(target: Cohort, salt: str = "chat-auto-v1") -> str:
     for i in range(1, 500):
         cid = f"cust-{i}"
         if assign_cohort(cid, experiment_salt=salt, holdout_ratio=0.2) == target:
@@ -62,8 +62,8 @@ def _find_customer_in(target: Cohort, salt: str = "autopilot-v1") -> str:
     raise AssertionError("No customer found for cohort")
 
 
-def _cfg() -> AutopilotConfig:
-    return AutopilotConfig(
+def _cfg() -> AutomationConfig:
+    return AutomationConfig(
         attribution_window_minutes=30,
         catalog=(OfferCatalogItem("starter-49", "Starter", 49.0, "Starter plan at $49/mo"),),
     )
@@ -71,7 +71,7 @@ def _cfg() -> AutopilotConfig:
 
 def test_full_treatment_outbox_idempotency_and_bounded_attribution():
     SessionLocal = _make_session_factory()
-    runtime = ThreadAutopilot(_cfg())
+    runtime = ChatAutomationEngine(_cfg())
     transport = StubTransport()
     cid = _find_customer_in(Cohort.TREATMENT)
     t0 = datetime(2026, 12, 26, 12, 0, tzinfo=UTC)
@@ -121,7 +121,7 @@ def test_full_treatment_outbox_idempotency_and_bounded_attribution():
 
 def test_control_holdout_suppresses_bot_sends():
     SessionLocal = _make_session_factory()
-    runtime = ThreadAutopilot(_cfg())
+    runtime = ChatAutomationEngine(_cfg())
     cid = _find_customer_in(Cohort.CONTROL)
 
     with SessionLocal.begin() as s:
@@ -141,7 +141,7 @@ def test_control_holdout_suppresses_bot_sends():
 
 def test_human_takeover_cancels_pending_outbox_and_armed_timers():
     SessionLocal = _make_session_factory()
-    runtime = ThreadAutopilot(_cfg())
+    runtime = ChatAutomationEngine(_cfg())
     transport = StubTransport()
     cid = _find_customer_in(Cohort.TREATMENT)
     t0 = datetime(2026, 12, 26, 14, 0, tzinfo=UTC)
@@ -193,7 +193,7 @@ def test_human_takeover_cancels_pending_outbox_and_armed_timers():
 
 def test_tenant_kill_switch_blocks_enqueue_and_dispatch():
     SessionLocal = _make_session_factory()
-    runtime = ThreadAutopilot(_cfg())
+    runtime = ChatAutomationEngine(_cfg())
     transport = StubTransport()
     cid = _find_customer_in(Cohort.TREATMENT)
 

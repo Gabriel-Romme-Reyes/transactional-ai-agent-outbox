@@ -8,15 +8,15 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from thread_autopilot.brain import (
+from chat_automation.brain import (
     BrainAction,
     BrainInput,
     OfferCatalogItem,
     PolicyBrain,
     validate_brain_decision,
 )
-from thread_autopilot.holdout import assign_cohort
-from thread_autopilot.models import (
+from chat_automation.holdout import assign_cohort
+from chat_automation.models import (
     AttributionEvent,
     Cohort,
     FollowUpTimer,
@@ -27,9 +27,9 @@ from thread_autopilot.models import (
     TimerStatus,
     utcnow,
 )
-from thread_autopilot.ownership import acquire_human_takeover, is_human_locked
-from thread_autopilot.safety_gate import GatePolicy
-from thread_autopilot.writer import VoiceWriter, WriterContext, select_best_safe_candidate
+from chat_automation.ownership import acquire_human_takeover, is_human_locked
+from chat_automation.safety_gate import GatePolicy
+from chat_automation.writer import VoiceWriter, WriterContext, select_best_safe_candidate
 
 
 class MessageTransport(Protocol):
@@ -38,8 +38,8 @@ class MessageTransport(Protocol):
 
 
 @dataclass(frozen=True)
-class AutopilotConfig:
-    experiment_salt: str = "autopilot-v1"
+class AutomationConfig:
+    experiment_salt: str = "chat-auto-v1"
     holdout_ratio: float = 0.20
     attribution_window_minutes: int = 30
     follow_up_delay_minutes: int = 15
@@ -68,11 +68,11 @@ def _as_utc(dt: datetime | None) -> datetime | None:
     return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
 
 
-class ThreadAutopilot:
+class ChatAutomationEngine:
     """Decoupled Brain -> Writer -> Safety Gate -> PostgreSQL SKIP LOCKED Outbox runtime."""
 
-    def __init__(self, config: AutopilotConfig | None = None) -> None:
-        self.config = config or AutopilotConfig()
+    def __init__(self, config: AutomationConfig | None = None) -> None:
+        self.config = config or AutomationConfig()
         self.paused_tenants: set[str] = set()
 
     def set_tenant_kill_switch(self, tenant_id: str, paused: bool) -> None:

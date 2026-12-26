@@ -3,12 +3,12 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from thread_autopilot.api import create_app
-from thread_autopilot.brain import BrainAction, BrainDecision, BrainInput, OfferCatalogItem
-from thread_autopilot.engine import AutopilotConfig
-from thread_autopilot.holdout import assign_cohort
-from thread_autopilot.models import Base, Cohort
-from thread_autopilot.writer import WriterContext
+from chat_automation.api import create_app
+from chat_automation.brain import BrainAction, BrainDecision, BrainInput, OfferCatalogItem
+from chat_automation.engine import AutomationConfig
+from chat_automation.holdout import assign_cohort
+from chat_automation.models import Base, Cohort
+from chat_automation.writer import WriterContext
 
 
 class FakeBrain:
@@ -45,7 +45,7 @@ def test_fastapi_control_plane_end_to_end():
         brain=FakeBrain(),
         writer=FakeWriter(),
         transport=FakeTransport(),
-        config=AutopilotConfig(
+        config=AutomationConfig(
             catalog=(OfferCatalogItem("starter-49", "Starter", 49.0, "Starter plan at $49/mo"),)
         ),
     )
@@ -56,7 +56,7 @@ def test_fastapi_control_plane_end_to_end():
     treatment_cid = next(
         f"u-{i}"
         for i in range(1, 200)
-        if assign_cohort(f"u-{i}", experiment_salt="autopilot-v1", holdout_ratio=0.2)
+        if assign_cohort(f"u-{i}", experiment_salt="chat-auto-v1", holdout_ratio=0.2)
         == Cohort.TREATMENT
     )
 
