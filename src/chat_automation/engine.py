@@ -4,9 +4,9 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from chat_automation.brain import (
     BrainAction,
@@ -23,6 +23,7 @@ from chat_automation.models import (
     Message,
     OutboxEvent,
     OutboxStatus,
+    TenantControl,
     Thread,
     TimerStatus,
     utcnow,
@@ -43,6 +44,8 @@ class AutomationConfig:
     holdout_ratio: float = 0.20
     attribution_window_minutes: int = 30
     follow_up_delay_minutes: int = 15
+    claim_timeout_seconds: int = 120
+    max_delivery_attempts: int = 3
     writer_candidates: int = 3
     catalog: tuple[OfferCatalogItem, ...] = ()
     gate_policy: GatePolicy = field(default_factory=GatePolicy)
@@ -68,18 +71,46 @@ def _as_utc(dt: datetime | None) -> datetime | None:
     return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
 
 
+@dataclass(frozen=True)
+class ClaimedOutboxItem:
+    """Immutable snapshot of a claimed outbox row dispatched outside any DB transaction."""
+
+    outbox_id: int
+    thread_id: str
+    tenant_id: str
+    payload_text: str
+    idempotency_key: str
+
+
 class ChatAutomationEngine:
     """Decoupled Brain -> Writer -> Safety Gate -> PostgreSQL SKIP LOCKED Outbox runtime."""
 
     def __init__(self, config: AutomationConfig | None = None) -> None:
         self.config = config or AutomationConfig()
-        self.paused_tenants: set[str] = set()
 
-    def set_tenant_kill_switch(self, tenant_id: str, paused: bool) -> None:
-        if paused:
-            self.paused_tenants.add(tenant_id)
+    def set_tenant_kill_switch(
+        self,
+        session: Session,
+        tenant_id: str,
+        paused: bool,
+        *,
+        now: datetime | None = None,
+    ) -> TenantControl:
+        """Persist per-tenant kill-switch state in the database for multi-worker consistency."""
+        current = _as_utc(now) or utcnow()
+        control = session.get(TenantControl, tenant_id)
+        if control is None:
+            control = TenantControl(tenant_id=tenant_id, paused=paused, updated_at=current)
+            session.add(control)
         else:
-            self.paused_tenants.discard(tenant_id)
+            control.paused = paused
+            control.updated_at = current
+        session.flush()
+        return control
+
+    def is_tenant_paused(self, session: Session, tenant_id: str) -> bool:
+        control = session.get(TenantControl, tenant_id)
+        return bool(control is not None and control.paused)
 
     def _get_or_create_thread(
         self,
@@ -169,6 +200,13 @@ class ChatAutomationEngine:
         now: datetime | None = None,
     ) -> dict[str, object]:
         current = _as_utc(now) or utcnow()
+        idempotency_key = f"reply:{thread_id}:{message_id}"
+        existing_outbox = session.scalar(
+            select(OutboxEvent.id).where(OutboxEvent.idempotency_key == idempotency_key)
+        )
+        if existing_outbox is not None:
+            return {"decision": "duplicate_ignored", "idempotency_key": idempotency_key}
+
         thread = self._get_or_create_thread(
             session,
             thread_id=thread_id,
@@ -181,7 +219,7 @@ class ChatAutomationEngine:
         )
         session.flush()
 
-        if tenant_id in self.paused_tenants:
+        if self.is_tenant_paused(session, tenant_id):
             return {"decision": "abstain", "reason": "tenant_kill_switch", "cohort": thread.cohort}
         if thread.cohort == Cohort.CONTROL.value:
             return {
@@ -261,21 +299,34 @@ class ChatAutomationEngine:
             now=current,
         )
 
-    def dispatch_pending_outbox(
+    def claim_pending_outbox(
         self,
         session: Session,
         *,
-        transport: MessageTransport,
         batch_size: int = 20,
         now: datetime | None = None,
-    ) -> list[dict[str, object]]:
-        """Claim and dispatch pending rows using SELECT FOR UPDATE SKIP LOCKED on PostgreSQL."""
+    ) -> tuple[list[ClaimedOutboxItem], list[dict[str, object]]]:
+        """Claim pending rows via SELECT FOR UPDATE SKIP LOCKED inside a short DB transaction.
+
+        Eligible rows transition to CLAIMED before the transaction commits so external HTTP
+        transport I/O never holds PostgreSQL row locks or exhausts DB connection pools.
+        """
         current = _as_utc(now) or utcnow()
+        stale_before = current - timedelta(seconds=self.config.claim_timeout_seconds)
         stmt = (
             select(OutboxEvent)
             .where(
-                OutboxEvent.status == OutboxStatus.PENDING,
-                OutboxEvent.available_at <= current,
+                or_(
+                    and_(
+                        OutboxEvent.status == OutboxStatus.PENDING,
+                        OutboxEvent.available_at <= current,
+                    ),
+                    and_(
+                        OutboxEvent.status == OutboxStatus.CLAIMED,
+                        OutboxEvent.claimed_at.is_not(None),
+                        OutboxEvent.claimed_at <= stale_before,
+                    ),
+                )
             )
             .order_by(OutboxEvent.id.asc())
             .limit(batch_size)
@@ -284,47 +335,118 @@ class ChatAutomationEngine:
             stmt = stmt.with_for_update(skip_locked=True)
 
         rows = list(session.scalars(stmt).all())
-        results: list[dict[str, object]] = []
+        claimed: list[ClaimedOutboxItem] = []
+        cancelled: list[dict[str, object]] = []
 
         for row in rows:
             thread = session.get(Thread, row.thread_id)
             if (
                 thread is None
-                or thread.tenant_id in self.paused_tenants
+                or self.is_tenant_paused(session, thread.tenant_id)
                 or is_human_locked(thread, now=current)
             ):
                 row.status = OutboxStatus.CANCELLED
                 row.last_error = "cancelled_at_dispatch_lock_check"
-                results.append({"outbox_id": row.id, "status": row.status})
+                cancelled.append({"outbox_id": row.id, "status": row.status})
+                continue
+
+            if row.attempts >= self.config.max_delivery_attempts:
+                row.status = OutboxStatus.FAILED
+                row.last_error = "max_delivery_attempts_exceeded"
+                cancelled.append({"outbox_id": row.id, "status": row.status})
                 continue
 
             row.status = OutboxStatus.CLAIMED
+            row.claimed_at = current
             row.attempts += 1
-            try:
-                receipt_id = transport.send(
+            claimed.append(
+                ClaimedOutboxItem(
+                    outbox_id=row.id,
                     thread_id=row.thread_id,
-                    body=row.payload_text,
+                    tenant_id=thread.tenant_id,
+                    payload_text=row.payload_text,
                     idempotency_key=row.idempotency_key,
                 )
+            )
+
+        session.flush()
+        return claimed, cancelled
+
+    def complete_outbox_delivery(
+        self,
+        session: Session,
+        *,
+        outbox_id: int,
+        receipt_id: str | None = None,
+        error: str | None = None,
+        now: datetime | None = None,
+    ) -> dict[str, object]:
+        """Finalize a claimed outbox row in a short post-I/O transaction."""
+        current = _as_utc(now) or utcnow()
+        row = session.get(OutboxEvent, outbox_id)
+        if row is None:
+            raise KeyError(f"Unknown outbox_id: {outbox_id}")
+
+        if error is not None:
+            row.status = OutboxStatus.FAILED
+            row.last_error = error
+            session.flush()
+            return {"outbox_id": row.id, "status": row.status, "error": error}
+
+        row.status = OutboxStatus.SENT
+        row.provider_receipt_id = receipt_id
+        row.sent_at = current
+        thread = session.get(Thread, row.thread_id)
+        if thread is not None:
+            thread.last_bot_sent_at = current
+        session.add(
+            Message(
+                thread_id=row.thread_id,
+                sender_role="bot",
+                body=row.payload_text,
+                created_at=current,
+            )
+        )
+        session.flush()
+        return {"outbox_id": row.id, "status": row.status, "receipt_id": receipt_id}
+
+    def dispatch_pending_outbox(
+        self,
+        session_factory: sessionmaker[Session],
+        *,
+        transport: MessageTransport,
+        batch_size: int = 20,
+        now: datetime | None = None,
+    ) -> list[dict[str, object]]:
+        """Two-phase outbox worker: short SKIP LOCKED claim tx -> unlocked HTTP send -> finalize tx."""
+        current = _as_utc(now) or utcnow()
+        with session_factory.begin() as session:
+            claimed, results = self.claim_pending_outbox(
+                session, batch_size=batch_size, now=current
+            )
+
+        for item in claimed:
+            try:
+                receipt_id = transport.send(
+                    thread_id=item.thread_id,
+                    body=item.payload_text,
+                    idempotency_key=item.idempotency_key,
+                )
             except Exception as exc:  # noqa: BLE001 - outbox captures arbitrary transport errors
-                row.status = OutboxStatus.FAILED
-                row.last_error = str(exc)
-                results.append({"outbox_id": row.id, "status": row.status, "error": str(exc)})
+                with session_factory.begin() as session:
+                    results.append(
+                        self.complete_outbox_delivery(
+                            session, outbox_id=item.outbox_id, error=str(exc), now=current
+                        )
+                    )
                 continue
 
-            row.status = OutboxStatus.SENT
-            row.provider_receipt_id = receipt_id
-            row.sent_at = current
-            thread.last_bot_sent_at = current
-            session.add(
-                Message(
-                    thread_id=row.thread_id,
-                    sender_role="bot",
-                    body=row.payload_text,
-                    created_at=current,
+            with session_factory.begin() as session:
+                results.append(
+                    self.complete_outbox_delivery(
+                        session, outbox_id=item.outbox_id, receipt_id=receipt_id, now=current
+                    )
                 )
-            )
-            results.append({"outbox_id": row.id, "status": row.status, "receipt_id": receipt_id})
 
         return results
 

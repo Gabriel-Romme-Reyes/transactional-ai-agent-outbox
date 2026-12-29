@@ -44,6 +44,16 @@ class TimerStatus(StrEnum):
     CANCELLED = "cancelled"
 
 
+class TenantControl(Base):
+    """Durable per-tenant kill switch shared across all API and worker processes."""
+
+    __tablename__ = "tenant_controls"
+
+    tenant_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    paused: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 class Thread(Base):
     """Canonical state for a single 1-to-1 conversation thread."""
 
@@ -103,6 +113,7 @@ class OutboxEvent(Base):
     status: Mapped[str] = mapped_column(String(16), default=OutboxStatus.PENDING, nullable=False)
     attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     available_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     provider_receipt_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

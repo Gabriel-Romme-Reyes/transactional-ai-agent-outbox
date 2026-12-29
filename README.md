@@ -18,8 +18,8 @@ Cramming strategy, pricing rules, escalation, and conversational voice into **on
    An isolated fine-tuned local model (e.g., LoRA served via `llama-server`) receives only the thread transcript plus the Brain's validated objective and offer metadata, producing `1–N` natural prose candidates.
 3. **Fail-Closed Safety Gate & Reranker (`safety_gate.py` + `writer.py`):**
    Every candidate is checked deterministically (`$0`, `<1ms`) against verified catalog prices, forbidden promises, unfilled placeholders, and near-duplicate loops. Survivors are ranked on concision and novelty; if `0/N` pass, the runtime **visibly abstains**.
-4. **Human-Takeover Custody Lock & `SKIP LOCKED` Outbox (`ownership.py` + `engine.py`):**
-   If a live human rep enters a thread (or the Brain outputs `escalate_human`), custody locks fail-closed and cancels every armed follow-up timer and pending outbox row atomically. Approved sends drain concurrently via PostgreSQL `SELECT ... FOR UPDATE SKIP LOCKED` with unique idempotency keys and are measured against deterministic SHA-256 control holdouts inside a tight `<=30m` attribution window.
+4. **Human-Takeover Custody Lock & Two-Phase `SKIP LOCKED` Outbox (`ownership.py` + `engine.py`):**
+   If a live human rep enters a thread (or the Brain outputs `escalate_human`), custody locks fail-closed and cancel every armed follow-up timer and pending outbox row atomically. Approved sends drain concurrently via a two-phase PostgreSQL `SELECT ... FOR UPDATE SKIP LOCKED` worker (short claim transaction -> external HTTP transport outside DB locks -> short completion transaction) with DB-backed multi-worker tenant kill switches, unique idempotency keys, and deterministic SHA-256 control holdouts inside a tight `<=30m` attribution window.
 
 ---
 

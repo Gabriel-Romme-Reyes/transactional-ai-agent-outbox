@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -51,7 +51,8 @@ def create_app(
 
     @app.post("/tenants/{tenant_id}/kill-switch")
     def set_kill_switch(tenant_id: str, req: KillSwitchRequest) -> dict[str, object]:
-        runtime.set_tenant_kill_switch(tenant_id, req.paused)
+        with session_factory.begin() as session:
+            runtime.set_tenant_kill_switch(session, tenant_id, req.paused)
         return {"tenant_id": tenant_id, "paused": req.paused}
 
     @app.post("/events/inbound")
@@ -83,12 +84,11 @@ def create_app(
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.post("/outbox/dispatch")
-    def dispatch(batch_size: int = 20) -> dict[str, object]:
-        with session_factory.begin() as session:
-            dispatched = runtime.dispatch_pending_outbox(
-                session, transport=transport, batch_size=batch_size
-            )
-            return {"count": len(dispatched), "results": dispatched}
+    def dispatch(batch_size: int = Query(default=20, ge=1, le=200)) -> dict[str, object]:
+        dispatched = runtime.dispatch_pending_outbox(
+            session_factory, transport=transport, batch_size=batch_size
+        )
+        return {"count": len(dispatched), "results": dispatched}
 
     @app.post("/events/conversion")
     def conversion(req: ConversionRequest) -> dict[str, object]:

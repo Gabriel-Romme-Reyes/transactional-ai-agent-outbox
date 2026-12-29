@@ -95,3 +95,20 @@ def test_fastapi_control_plane_end_to_end():
     )
     assert r_takeover.status_code == 200
     assert r_takeover.json()["cancelled_timers"] == 1
+
+    r_pause = client.post("/tenants/acme/kill-switch", json={"paused": True})
+    assert r_pause.status_code == 200
+    assert r_pause.json() == {"tenant_id": "acme", "paused": True}
+
+    r_paused_in = client.post(
+        "/events/inbound",
+        json={
+            "thread_id": "t-api-2",
+            "tenant_id": "acme",
+            "customer_id": treatment_cid,
+            "message_id": "m-2",
+            "body": "Anyone there?",
+        },
+    )
+    assert r_paused_in.status_code == 200
+    assert r_paused_in.json()["reason"] == "tenant_kill_switch"
